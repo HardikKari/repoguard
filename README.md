@@ -57,3 +57,29 @@ fingerprints = ["3f1c...e9"]                # SHA-256 fingerprint from a report
 ```
 
 Or silence one line in place with a `repoguard:ignore` comment (in any comment syntax). Command-line flags override the config file, which overrides the defaults. Unknown keys are an error, so a typo such as `path =` instead of `paths =` cannot silently allowlist nothing.
+
+## Dependency vulnerability scanning (OSV.dev)
+
+RepoGuard finds lockfiles and manifests in the scanned tree and checks every pinned package against [OSV.dev](https://osv.dev):
+
+| File | Ecosystem | Notes |
+|---|---|---|
+| `requirements*.txt`, `requirements/*.txt` | PyPI | Only exact pins (`==`, `===`) can be checked; ranges, wildcards and bare names are reported as `info`-level `unpinned-dependency` findings. |
+| `package-lock.json` (lockfile v2/v3) | npm | Reads the `packages` map, including transitive and nested `node_modules`. v1 lockfiles produce a note. |
+| `poetry.lock` | PyPI | Skips git, path and URL sources, which OSV cannot match. |
+
+```bash
+repoguard scan . --no-secrets    # dependencies only
+repoguard scan . --no-deps       # secrets only, fully offline
+repoguard scan . --no-cache      # ignore the 24h response cache
+```
+
+How it works:
+1. `POST /v1/querybatch` with up to 1000 `{name, version, ecosystem}` queries per request (following `next_page_token`), then `GET /v1/vulns/{id}` once per distinct advisory.
+2. **Privacy:** only package name, version and ecosystem are sent. No file contents, paths or secrets. A test asserts the request body has no other keys.
+3. **Reliability:** (5 s connect, 30 s read) timeouts. Connection errors, timeouts, HTTP 429 and 5xx are retried with exponential backoff, honouring `Retry-After`. Other 4xx fail immediately. If OSV stays unreachable, the scan exits with code 2 (tool error) rather than silently passing.
+4. **Severity:** the CVSS v3 base score is computed from the vector string (OSV stores the vector, not the number), then the database's own rating (`MODERATE` → medium), then `medium` by default. CVSS v4 vectors are not scored yet and fall through to the database rating.
+5. **De-duplication:** the same flaw often appears as a GHSA, a PYSEC/ecosystem advisory and a CVE, linked through `aliases`. Records with overlapping ids are merged (union-find), keeping the worst severity and the union of fixed versions. On a sample project this reduced 38 raw records to 23 distinct flaws.
+6. **Cache:** responses are kept in `~/.cache/repoguard/` (or `$REPOGUARD_CACHE_DIR`) for 24 hours and written atomically. A cached re-scan makes no network calls.
+
+Accept a known risk with `[allowlist] vulns = ["GHSA-...", "CVE-..."]` (matches the id or any alias).

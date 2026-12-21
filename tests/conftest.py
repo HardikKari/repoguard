@@ -48,3 +48,16 @@ def repo(tmp_path, monkeypatch) -> GitRepo:
     for k, v in GIT_ENV.items():  # RepoGuard's own git calls see the same isolation
         monkeypatch.setenv(k, v)
     return GitRepo(tmp_path)
+
+
+@pytest.fixture(autouse=True)
+def _no_network_and_private_cache(monkeypatch, tmp_path_factory):
+    """No test may reach the real network, and none may touch ~/.cache."""
+    import socket
+
+    def guard(*args, **kwargs):
+        raise RuntimeError("real network access attempted in tests")
+
+    monkeypatch.setattr(socket.socket, "connect", guard)
+    monkeypatch.setattr(socket, "create_connection", guard)
+    monkeypatch.setenv("REPOGUARD_CACHE_DIR", str(tmp_path_factory.mktemp("osv-cache")))

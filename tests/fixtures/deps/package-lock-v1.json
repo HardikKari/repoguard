@@ -1,0 +1,7 @@
+{
+  "name": "old-app",
+  "lockfileVersion": 1,
+  "dependencies": {
+    "lodash": { "version": "4.17.15" }
+  }
+}

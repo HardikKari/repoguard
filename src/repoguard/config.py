@@ -6,11 +6,13 @@ Example::
     max_file_size = 1000000   # bytes; larger files are skipped
     history = true            # also scan git history by default
     max_commits = 5000        # optional cap on commits walked
+    deps = true               # check lockfiles against OSV.dev
 
     [allowlist]
     paths = ["tests/fixtures/**", "*.lock"]
     regexes = ["^AKIA[A-Z0-9]{12}EXAMPLE$"]   # matched against the secret
     fingerprints = ["3f1c...e9"]               # from a previous report
+    vulns = ["GHSA-xxxx-xxxx-xxxx", "CVE-2024-1234"]  # accepted dependency risks
 
 Plus, on any line: ``# repoguard:ignore`` (or ``// repoguard:ignore`` etc.).
 
@@ -37,8 +39,8 @@ CONFIG_FILENAME = ".repoguard.toml"
 INLINE_IGNORE = "repoguard:ignore"
 
 _ALLOWED_KEYS: dict[str, set[str]] = {
-    "scan": {"max_file_size", "history", "max_commits"},
-    "allowlist": {"paths", "regexes", "fingerprints"},
+    "scan": {"max_file_size", "history", "max_commits", "deps"},
+    "allowlist": {"paths", "regexes", "fingerprints", "vulns"},
 }
 
 
@@ -84,6 +86,7 @@ class Allowlist:
     paths: list[str] = field(default_factory=list)
     regexes: list[str] = field(default_factory=list)
     fingerprints: set[str] = field(default_factory=set)
+    vulns: set[str] = field(default_factory=set)
     suppressed: int = 0
 
     def __post_init__(self) -> None:
@@ -96,6 +99,14 @@ class Allowlist:
     def ignores_path(self, path: str) -> bool:
         p = PurePosixPath(path).as_posix()
         return any(r.fullmatch(p) for r in self._path_res)
+
+    def ignores_vuln(self, vuln_id: str, aliases: list[str], fp: str) -> bool:
+        """Dependency findings: allowlisted by OSV id, any alias (CVE), or fingerprint."""
+        ids = {vuln_id.upper(), *(a.upper() for a in aliases)}
+        hit = bool(ids & self.vulns) or fp in self.fingerprints
+        if hit:
+            self.suppressed += 1
+        return hit
 
     def __call__(self, rule: Any, secret: str, path: str, line: str) -> bool:
         """Engine allow-hook: True means "suppress this match"."""
@@ -115,6 +126,7 @@ class Config:
     max_file_size: int = DEFAULT_MAX_BYTES
     history: bool = True
     max_commits: int | None = None
+    deps: bool = True
     allowlist: Allowlist = field(default_factory=Allowlist)
     source: Path | None = None
 
@@ -151,12 +163,18 @@ def parse_config(data: dict[str, Any], source: Path | None = None) -> Config:
             raise ConfigError("[scan] max_commits must be a positive integer")
         cfg.max_commits = scan["max_commits"]
 
+    if "deps" in scan:
+        if not isinstance(scan["deps"], bool):
+            raise ConfigError("[scan] deps must be true or false")
+        cfg.deps = scan["deps"]
+
     allow = data.get("allowlist", {})
     fps = _str_list(allow, "fingerprints")
     cfg.allowlist = Allowlist(
         paths=_str_list(allow, "paths"),
         regexes=_str_list(allow, "regexes"),
         fingerprints={f.lower() for f in fps},
+        vulns={v.upper() for v in _str_list(allow, "vulns")},
     )
     return cfg
 
