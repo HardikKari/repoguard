@@ -116,6 +116,21 @@ def test_severity_falls_back_to_database_then_medium():
     assert map_severity(broken)[0] is Severity.MEDIUM
 
 
+def test_fixed_versions_ignore_git_commit_ranges():
+    v = {
+        "affected": [
+            {
+                "package": {"ecosystem": "PyPI", "name": "requests"},
+                "ranges": [
+                    {"type": "GIT", "events": [{"introduced": "0"}, {"fixed": "74ea7cf7a6a27a4e"}]},
+                    {"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "2.31.0"}]},
+                ],
+            }
+        ]
+    }
+    assert fixed_versions(v, "requests", "PyPI") == ["2.31.0"]
+
+
 def test_fixed_versions_only_for_matching_package():
     assert fixed_versions(VULN_REQUESTS, "requests", "PyPI") == ["2.31.0"]
     assert fixed_versions(VULN_REQUESTS, "requests", "npm") == []

@@ -163,6 +163,8 @@ def fixed_versions(vuln: dict[str, Any], name: str, ecosystem: str) -> list[str]
         if pkg.get("name", "").lower().replace("_", "-") != name.lower().replace("_", "-"):
             continue
         for rng in aff.get("ranges", []):
+            if rng.get("type") == "GIT":
+                continue  # GIT ranges give fix *commit hashes*, not installable versions
             for ev in rng.get("events", []):
                 if "fixed" in ev and ev["fixed"] not in out:
                     out.append(ev["fixed"])
