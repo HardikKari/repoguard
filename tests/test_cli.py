@@ -130,3 +130,12 @@ def test_history_finding_shows_commit_in_console(repo):
     res = scan(str(repo.root), "-f", "json")
     sources = {f["source"] for f in json.loads(res.stdout)["findings"]}
     assert sources == {"working-tree", "history"}
+
+
+def test_sarif_side_output_alongside_console(tree, tmp_path_factory):
+    out = tmp_path_factory.mktemp("out") / "side.sarif"
+    res = scan(str(tree), "--sarif", str(out))
+    assert res.exit_code == 1
+    assert "aws-access-key-id" in res.stdout  # console report still printed
+    doc = json.loads(out.read_text())
+    assert len(doc["runs"][0]["results"]) == 2

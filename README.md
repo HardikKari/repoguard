@@ -109,3 +109,59 @@ Exit code 2 is deliberately separate from 1, and every unexpected exception is m
 - `tests/test_sarif.py` validates output against the official OASIS SARIF 2.1.0 JSON schema, vendored in `tests/`.
 
 No output format can contain a raw secret: reporters only ever see `Finding` objects, which hold the redacted value and the fingerprint.
+
+## GitHub Action
+
+Add `.github/workflows/repoguard.yml` to any repository:
+
+```yaml
+name: RepoGuard
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+  security-events: write   # lets the workflow upload results to the Security tab
+
+jobs:
+  repoguard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0       # full history, so leaked-then-deleted secrets are found
+          persist-credentials: false
+
+      - uses: HardikKari/repoguard@v0.1.0
+        with:
+          fail-on: medium
+          # On pull requests, scan only the commits the PR adds:
+          since: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+
+      - uses: github/codeql-action/upload-sarif@v4
+        if: always() && hashFiles('repoguard.sarif') != ''   # upload even when the scan fails
+        with:
+          sarif_file: repoguard.sarif
+          category: repoguard
+```
+
+| Input | Default | Meaning |
+|---|---|---|
+| `path` | `.` | Directory to scan |
+| `fail-on` | `medium` | Fail if any finding is at or above `low`, `medium`, `high` or `critical` |
+| `scan-history` | `true` | Also scan git history |
+| `since` | (empty) | Only scan history after this commit, ref or date |
+| `deps` | `true` | Check lockfiles against OSV.dev |
+| `sarif-file` | `repoguard.sarif` | Where the SARIF report is written |
+
+The Action prints the readable table in the job log and writes the SARIF file from the same scan (`--sarif FILE`). To make a failing scan actually block merging, mark the RepoGuard check as **required** in the branch protection settings.
+
+Design notes:
+- **No script injection.** Inputs reach the shell only through environment variables, never pasted in with `${{ }}`. A crafted value such as a branch name containing `"; curl … | sh` therefore stays plain text.
+- **Pinned dependencies.** This repository's own workflows pin every third-party action to a full commit SHA (a tag can be moved to malicious code; a SHA cannot), and Dependabot proposes updates.
+- **Least privilege.** Workflows default to `contents: read`; only the scan job gets `security-events: write`. `persist-credentials: false` keeps the job token out of `.git/config`.
+- **The scan result is enforced in a separate step** after the SARIF file is written, so results reach the Security tab even when the check fails.
+
+This repository runs RepoGuard on itself in [`self-scan.yml`](.github/workflows/self-scan.yml): on every push and pull request, plus weekly to catch newly published CVEs. Test fixtures are allowlisted by path.

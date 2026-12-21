@@ -91,6 +91,14 @@ def scan(
     output: Annotated[
         Path | None, typer.Option("--output", "-o", help="Write the report to FILE.")
     ] = None,
+    sarif_out: Annotated[
+        Path | None,
+        typer.Option(
+            "--sarif",
+            help="Also write a SARIF report to FILE (e.g. for GitHub code scanning), "
+            "whatever --format is.",
+        ),
+    ] = None,
     fail_on: Annotated[
         FailOn | None,
         typer.Option(
@@ -143,6 +151,9 @@ def scan(
         )
         result = run_scan(path, cfg, options)
         _emit(result, fmt, output, threshold)
+        if sarif_out is not None:
+            sarif_out.write_text(sarif.dumps(result), encoding="utf-8")
+            err_console.print(f"SARIF report written to {sarif_out}")
     except (ConfigError, GitError, OSVError, OSError) as exc:
         err_console.print(f"[red]error:[/red] {exc}")
         raise typer.Exit(2) from exc
