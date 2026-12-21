@@ -61,3 +61,11 @@ def _no_network_and_private_cache(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(socket.socket, "connect", guard)
     monkeypatch.setattr(socket, "create_connection", guard)
     monkeypatch.setenv("REPOGUARD_CACHE_DIR", str(tmp_path_factory.mktemp("osv-cache")))
+
+
+@pytest.fixture(autouse=True)
+def _wide_console(monkeypatch):
+    """Rich wraps long rule ids at the default 80 columns; tests assert on text."""
+    from repoguard import cli
+
+    monkeypatch.setattr(cli.console, "width", 200)

@@ -83,3 +83,29 @@ How it works:
 6. **Cache:** responses are kept in `~/.cache/repoguard/` (or `$REPOGUARD_CACHE_DIR`) for 24 hours and written atomically. A cached re-scan makes no network calls.
 
 Accept a known risk with `[allowlist] vulns = ["GHSA-...", "CVE-..."]` (matches the id or any alias).
+
+## Output formats and exit codes
+
+```bash
+repoguard scan . --format console                 # default: coloured table + summary
+repoguard scan . --format json  | jq .summary     # stdout holds only JSON; summary goes to stderr
+repoguard scan . --format sarif --output repoguard.sarif
+repoguard scan . --fail-on high                   # gate threshold: low | medium | high | critical
+```
+
+| Exit code | Meaning |
+|---|---|
+| `0` | No finding at or above `--fail-on` (default `medium`, or `[scan] fail_on`) |
+| `1` | At least one finding at or above the threshold |
+| `2` | Tool error: invalid config or flags, git or OSV failure, unwritable output, or any unexpected crash |
+
+Exit code 2 is deliberately separate from 1, and every unexpected exception is mapped to it. Python's own default for an uncaught exception is exit status 1, which a CI gate would misread as "findings". `info` findings (unpinned dependencies) never fail a build.
+
+**SARIF 2.1.0** (for GitHub code scanning):
+- One run. `tool.driver.rules` holds every built-in secret rule, plus one rule per dependency advisory found. Each rule has `shortDescription`, `help`, `defaultConfiguration.level` and `properties.security-severity`.
+- Levels: critical and high map to `error`, medium to `warning`, low and info to `note`. `security-severity` keeps the finer rating for GitHub's Critical/High/Medium/Low labels.
+- Each result has `ruleId`/`ruleIndex`, a message, and a `%SRCROOT%`-relative, percent-encoded location with `startLine`/`startColumn`. `partialFingerprints["repoguard/v1"]` lets GitHub track an alert across runs.
+- Dependency results point at the manifest line that pins the package. History results point at the file and line in the commit that added the secret, with the commit and date in `properties`.
+- `tests/test_sarif.py` validates output against the official OASIS SARIF 2.1.0 JSON schema, vendored in `tests/`.
+
+No output format can contain a raw secret: reporters only ever see `Finding` objects, which hold the redacted value and the fingerprint.

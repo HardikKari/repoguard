@@ -1,12 +1,23 @@
 """Command-line interface.
 
-``scan`` covers the working tree and git history (console table), plus
-``rules`` and ``version``. Dependencies, output formats and ``--fail-on``
-arrive in later milestones.
+Commands: ``scan``, ``rules``, ``version``.
+
+Exit codes of ``scan`` (the contract CI relies on):
+  0  no finding at or above ``--fail-on``
+  1  at least one finding at or above ``--fail-on``
+  2  tool error (bad config, git or OSV failure, unexpected crash)
+
+Exit code 2 is deliberately distinct from 1: a scanner that crashes must
+never look like "found something" or, worse, like a clean pass. Any
+unexpected exception is caught and mapped to 2, because Python's default
+for an uncaught exception is exit status 1, which a CI gate would misread
+as "findings".
 """
 
 from __future__ import annotations
 
+import sys
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
 
@@ -19,6 +30,8 @@ from repoguard.config import ConfigError, load_config
 from repoguard.deps.osv import OSVError
 from repoguard.gitutil import GitError
 from repoguard.models import Severity
+from repoguard.report import console as console_report
+from repoguard.report import failing, json_out, sarif
 from repoguard.scanner import ScanOptions, run_scan
 from repoguard.secrets.engine import load_rules
 
@@ -29,6 +42,19 @@ app = typer.Typer(
 )
 console = Console()
 err_console = Console(stderr=True)
+
+
+class OutputFormat(StrEnum):
+    console = "console"
+    json = "json"
+    sarif = "sarif"
+
+
+class FailOn(StrEnum):
+    low = "low"
+    medium = "medium"
+    high = "high"
+    critical = "critical"
 
 
 @app.command()
@@ -59,6 +85,19 @@ def scan(
     path: Annotated[Path, typer.Argument(exists=True, help="File or directory to scan.")] = Path(
         "."
     ),
+    fmt: Annotated[
+        OutputFormat, typer.Option("--format", "-f", help="Report format.")
+    ] = OutputFormat.console,
+    output: Annotated[
+        Path | None, typer.Option("--output", "-o", help="Write the report to FILE.")
+    ] = None,
+    fail_on: Annotated[
+        FailOn | None,
+        typer.Option(
+            help="Exit 1 if any finding is at or above this severity "
+            "(default: medium, or [scan] fail_on)."
+        ),
+    ] = None,
     history: Annotated[
         bool | None,
         typer.Option("--history/--no-history", help="Also scan git history (default: on)."),
@@ -92,6 +131,7 @@ def scan(
     try:
         cfg = load_config(path, config)
         # precedence: command-line flag > config file > built-in default
+        threshold = Severity(fail_on.value) if fail_on else cfg.fail_on
         options = ScanOptions(
             history=cfg.history if history is None else history,
             since=since,
@@ -102,32 +142,38 @@ def scan(
             use_cache=not no_cache,
         )
         result = run_scan(path, cfg, options)
+        _emit(result, fmt, output, threshold)
     except (ConfigError, GitError, OSVError, OSError) as exc:
         err_console.print(f"[red]error:[/red] {exc}")
         raise typer.Exit(2) from exc
-    findings = result.findings
-    table = Table(title=f"RepoGuard: {len(findings)} finding(s)")
-    for col in ("Severity", "Rule", "Location", "Commit", "Match"):
-        table.add_column(col)
-    for f in sorted(findings, key=lambda f: (-f.severity.rank, f.file, f.line)):
-        table.add_row(
-            f.severity.value,
-            f.rule_id,
-            f"{f.file}:{f.line}:{f.column}",
-            (f.commit or "")[:10],
-            f.redacted,
+    except Exception as exc:  # noqa: BLE001 - crash must be exit 2, never 1
+        err_console.print(f"[red]internal error:[/red] {type(exc).__name__}: {exc}")
+        raise typer.Exit(2) from exc
+    raise typer.Exit(1 if failing(result.findings, threshold) else 0)
+
+
+def _emit(result, fmt: OutputFormat, output: Path | None, threshold: Severity) -> None:
+    if fmt is OutputFormat.console:
+        if output is None:
+            console_report.render(result, threshold, console)
+            return
+        with output.open("w", encoding="utf-8") as fh:
+            console_report.write(result, threshold, fh)
+    else:
+        text = (
+            json_out.dumps(result, threshold) if fmt is OutputFormat.json else sarif.dumps(result)
         )
-    console.print(table)
-    hs = result.history_stats
-    summary = f"{result.files_scanned} file(s) scanned"
-    if hs is not None:
-        summary += f", {hs.commits} commit(s) of history"
-    if result.manifests:
-        summary += f", {result.dependencies} dependencies in {len(result.manifests)} manifest(s)"
-    if result.suppressed:
-        summary += f", {result.suppressed} match(es) allowlisted"
-    err_console.print(summary)
-    for note in result.notes:
-        err_console.print(f"[yellow]note:[/yellow] {note}")
-    # Interim gate until --fail-on (Milestone 4): anything above info fails.
-    raise typer.Exit(1 if any(f.severity > Severity.INFO for f in findings) else 0)
+        if output is None:
+            # machine formats go to stdout untouched, so `| jq` always works;
+            # human summaries go to stderr
+            sys.stdout.write(text)
+            sys.stdout.flush()
+        else:
+            output.write_text(text, encoding="utf-8")
+    bad = len(failing(result.findings, threshold))
+    status = "[bold red]FAIL[/]" if bad else "[green]PASS[/]"
+    where = f", report written to {output}" if output else ""
+    err_console.print(
+        f"RepoGuard: {len(result.findings)} finding(s), {bad} at or above "
+        f"'{threshold.value}': {status}{where}"
+    )

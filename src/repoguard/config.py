@@ -7,6 +7,7 @@ Example::
     history = true            # also scan git history by default
     max_commits = 5000        # optional cap on commits walked
     deps = true               # check lockfiles against OSV.dev
+    fail_on = "medium"        # exit 1 at/above: low | medium | high | critical
 
     [allowlist]
     paths = ["tests/fixtures/**", "*.lock"]
@@ -32,14 +33,14 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from repoguard.models import fingerprint
+from repoguard.models import Severity, fingerprint
 from repoguard.secrets.files import DEFAULT_MAX_BYTES
 
 CONFIG_FILENAME = ".repoguard.toml"
 INLINE_IGNORE = "repoguard:ignore"
 
 _ALLOWED_KEYS: dict[str, set[str]] = {
-    "scan": {"max_file_size", "history", "max_commits", "deps"},
+    "scan": {"max_file_size", "history", "max_commits", "deps", "fail_on"},
     "allowlist": {"paths", "regexes", "fingerprints", "vulns"},
 }
 
@@ -127,6 +128,7 @@ class Config:
     history: bool = True
     max_commits: int | None = None
     deps: bool = True
+    fail_on: Severity = Severity.MEDIUM
     allowlist: Allowlist = field(default_factory=Allowlist)
     source: Path | None = None
 
@@ -167,6 +169,14 @@ def parse_config(data: dict[str, Any], source: Path | None = None) -> Config:
         if not isinstance(scan["deps"], bool):
             raise ConfigError("[scan] deps must be true or false")
         cfg.deps = scan["deps"]
+
+    if "fail_on" in scan:
+        try:
+            cfg.fail_on = Severity.parse(str(scan["fail_on"]))
+        except ValueError as exc:
+            raise ConfigError(f"[scan] fail_on: {exc}") from exc
+        if cfg.fail_on is Severity.INFO:
+            raise ConfigError("[scan] fail_on must be low, medium, high or critical")
 
     allow = data.get("allowlist", {})
     fps = _str_list(allow, "fingerprints")
