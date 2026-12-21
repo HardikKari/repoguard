@@ -32,6 +32,7 @@ repoguard scan . --no-history       # working tree only
 repoguard scan . --since origin/main  # only commits in origin/main..HEAD (what a PR adds)
 repoguard scan . --since 2024-06-01   # only commits after a date
 repoguard scan . --max-commits 500
+repoguard scan . --head-only          # only commits reachable from HEAD (CI checks)
 ```
 
 - History is read with `git log -p --all --no-color --unified=0` and only **added** lines are scanned; a removed line was added by an earlier commit and is reported there.
@@ -39,6 +40,7 @@ repoguard scan . --max-commits 500
 - A secret that is still present is reported once, at its current location, with the commit that introduced it. A secret that exists only in history is reported at the oldest commit that added it.
 - git is always run with an argument list (`shell=False`), a timeout, and `stdin` closed. Values for `--since` that start with `-` are rejected, so they cannot be smuggled in as git options (argument injection).
 - In CI, check out with full history (`fetch-depth: 0`), otherwise there is nothing to walk.
+- By default the CLI walks every branch and tag (`--all`), which is what you want for an audit. A CI check of one branch should use `--head-only`; the Action does this by default. With `fetch-depth: 0`, CI also downloads every other branch, so `--all` would fail `main`'s check because of a secret on someone's unmerged pull request branch. (The demo PR caught exactly this.)
 
 ## Configuration and allowlisting
 
@@ -153,6 +155,7 @@ jobs:
 | `fail-on` | `medium` | Fail if any finding is at or above `low`, `medium`, `high` or `critical` |
 | `scan-history` | `true` | Also scan git history |
 | `since` | (empty) | Only scan history after this commit, ref or date |
+| `all-branches` | `false` | Scan every fetched branch's history, not just the checked-out one |
 | `deps` | `true` | Check lockfiles against OSV.dev |
 | `sarif-file` | `repoguard.sarif` | Where the SARIF report is written |
 

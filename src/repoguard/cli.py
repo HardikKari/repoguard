@@ -114,6 +114,14 @@ def scan(
         str | None,
         typer.Option(help="Only scan history after this commit/ref (ref..HEAD) or date."),
     ] = None,
+    all_branches: Annotated[
+        bool,
+        typer.Option(
+            "--all-branches/--head-only",
+            help="History: walk every branch and tag (default), or only commits reachable "
+            "from HEAD (use in CI checks of a single branch).",
+        ),
+    ] = True,
     max_commits: Annotated[
         int | None, typer.Option(min=1, help="Scan at most N commits of history.")
     ] = None,
@@ -144,6 +152,7 @@ def scan(
             history=cfg.history if history is None else history,
             since=since,
             max_commits=max_commits or cfg.max_commits,
+            all_branches=all_branches,
             max_file_size=max_file_size or cfg.max_file_size,
             secrets=secrets,
             deps=cfg.deps if deps is None else deps,

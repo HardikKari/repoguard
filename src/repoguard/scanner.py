@@ -29,6 +29,7 @@ class ScanOptions:
     history: bool = True
     since: str | None = None
     max_commits: int | None = None
+    all_branches: bool = True
     max_file_size: int = 1_000_000
     secrets: bool = True
     deps: bool = True
@@ -85,6 +86,7 @@ def scan_secrets(root: str | Path, config: Config, options: ScanOptions) -> Scan
                 root,
                 engine,
                 since=options.since,
+                all_branches=options.all_branches,
                 max_commits=options.max_commits,
                 max_bytes=options.max_file_size,
                 path_ignored=allow.ignores_path,

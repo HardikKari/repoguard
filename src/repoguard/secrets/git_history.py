@@ -113,7 +113,21 @@ def is_commit(root: str | Path, rev: str) -> bool:
     return proc.returncode == 0
 
 
-def build_log_args(root: str | Path, since: str | None, max_commits: int | None) -> list[str]:
+def build_log_args(
+    root: str | Path,
+    since: str | None,
+    max_commits: int | None,
+    all_branches: bool = True,
+) -> list[str]:
+    """Build the ``git log`` arguments.
+
+    ``all_branches``: ``--all`` walks every ref (local branches, tags and, in a
+    CI checkout with fetch-depth 0, every *remote* branch too). Good for an
+    audit; wrong for a CI check of one branch, which would then fail because
+    of secrets on someone else's unmerged branch. ``False`` walks only
+    commits reachable from HEAD.
+    """
+    scope = "--all" if all_branches else "HEAD"
     args = [
         "-c",
         "core.quotePath=false",
@@ -130,9 +144,9 @@ def build_log_args(root: str | Path, since: str | None, max_commits: int | None)
         if is_commit(root, since):
             args.append(f"{since}..HEAD")  # CI: only commits not yet on the base branch
         else:
-            args += ["--all", f"--since={since}"]  # treat as a date: "2024-01-01", "2 weeks ago"
+            args += [scope, f"--since={since}"]  # a date: "2024-01-01", "2 weeks ago"
     else:
-        args.append("--all")
+        args.append(scope)
     if max_commits:
         args.append(f"--max-count={int(max_commits)}")
     args += ["--", "."]  # limit to the scanned directory when it is a subfolder
@@ -153,6 +167,7 @@ def scan_history(
     *,
     since: str | None = None,
     max_commits: int | None = None,
+    all_branches: bool = True,
     max_bytes: int = 1_000_000,
     path_ignored=None,
     stats: HistoryStats | None = None,
@@ -161,7 +176,7 @@ def scan_history(
     """Return secret findings from added lines across history (newest commit first)."""
     stats = stats if stats is not None else HistoryStats()
     prefix = run_git(root, "rev-parse", "--show-prefix").stdout.decode().strip()
-    args = build_log_args(root, since, max_commits)
+    args = build_log_args(root, since, max_commits, all_branches)
 
     def counted(lines: Iterable[str]) -> Iterator[str]:
         for line in lines:

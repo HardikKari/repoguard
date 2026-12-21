@@ -15,6 +15,9 @@ inputs:
   scan-history:
     description: "Also scan git history (needs actions/checkout with fetch-depth: 0)."
     default: "true"
+  all-branches:
+    description: "Scan the history of every fetched branch, not just the checked-out one. Leave false for pull request and branch checks, so another branch's unmerged commits cannot fail this check."
+    default: "false"
   since:
     description: "Only scan history after this commit SHA, ref or date. On pull requests pass github.event.pull_request.base.sha to scan only the PR's commits."
     default: ""
@@ -62,6 +65,7 @@ runs:
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
         INPUT_HISTORY: ${{ inputs.scan-history }}
         INPUT_SINCE: ${{ inputs.since }}
+        INPUT_ALL_BRANCHES: ${{ inputs.all-branches }}
         INPUT_DEPS: ${{ inputs.deps }}
         INPUT_SARIF: ${{ inputs.sarif-file }}
         COLUMNS: "160" # wide log table
@@ -69,6 +73,7 @@ runs:
         set +e
         args=(scan "$INPUT_PATH" --format console --sarif "$INPUT_SARIF" --fail-on "$INPUT_FAIL_ON")
         if [ "$INPUT_HISTORY" = "true" ]; then args+=(--history); else args+=(--no-history); fi
+        if [ "$INPUT_ALL_BRANCHES" = "true" ]; then args+=(--all-branches); else args+=(--head-only); fi
         if [ -n "$INPUT_SINCE" ]; then args+=(--since "$INPUT_SINCE"); fi
         if [ "$INPUT_DEPS" != "true" ]; then args+=(--no-deps); fi
         repoguard "${args[@]}"

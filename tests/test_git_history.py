@@ -238,3 +238,20 @@ def test_scan_history_size_limit_and_path_filter(repo):
 
 def test_dedupe_pure():
     assert dedupe([], []) == []
+
+
+def test_head_only_ignores_other_branches(repo):
+    repo.write("ok.txt", "hello\n")
+    repo.commit("init")
+    repo.git("switch", "-q", "-c", "feature")
+    repo.write("leak.txt", f"{AWS_DOC_KEY_ID}\n")
+    repo.commit("leak on feature")
+    repo.git("switch", "-q", "main")
+    all_refs = scan_secrets(repo.root, Config(), ScanOptions())
+    assert [f.file for f in all_refs.findings] == ["leak.txt"]
+    head = scan_secrets(repo.root, Config(), ScanOptions(all_branches=False))
+    assert head.findings == []
+    runner = CliRunner()
+    assert runner.invoke(app, ["scan", str(repo.root), "--no-deps"]).exit_code == 1
+    res = runner.invoke(app, ["scan", str(repo.root), "--no-deps", "--head-only"])
+    assert res.exit_code == 0
