@@ -1,0 +1,7 @@
+# RepoGuard's configuration for scanning its own repository.
+[scan]
+history = true
+
+[allowlist]
+# Test fixtures and the benchmark corpus contain planted FAKE secrets on purpose.
+paths = ["tests/fixtures/**", "benchmark/corpus/**"]

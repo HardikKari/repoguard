@@ -1,8 +1,8 @@
 """Command-line interface.
 
-Milestone 1 ships a minimal ``scan`` (working tree, console table), plus
-``rules`` and ``version``. History, dependencies, output formats and
-``--fail-on`` arrive in later milestones.
+``scan`` covers the working tree and git history (console table), plus
+``rules`` and ``version``. Dependencies, output formats and ``--fail-on``
+arrive in later milestones.
 """
 
 from __future__ import annotations
@@ -15,9 +15,10 @@ from rich.console import Console
 from rich.table import Table
 
 from repoguard import __version__
-from repoguard.models import Finding
-from repoguard.secrets.engine import SecretEngine, load_rules
-from repoguard.secrets.files import DEFAULT_MAX_BYTES, SkipStats, iter_text_files
+from repoguard.config import ConfigError, load_config
+from repoguard.gitutil import GitError
+from repoguard.scanner import ScanOptions, scan_secrets
+from repoguard.secrets.engine import load_rules
 
 app = typer.Typer(
     add_completion=False,
@@ -51,34 +52,63 @@ def rules() -> None:
     console.print(table)
 
 
-def scan_working_tree(path: Path, max_bytes: int = DEFAULT_MAX_BYTES) -> list[Finding]:
-    engine = SecretEngine()
-    findings: list[Finding] = []
-    stats = SkipStats()
-    for rel, text in iter_text_files(path, max_bytes=max_bytes, stats=stats):
-        findings.extend(engine.scan_text(text, rel))
-    return findings
-
-
 @app.command()
 def scan(
     path: Annotated[Path, typer.Argument(exists=True, help="File or directory to scan.")] = Path(
         "."
     ),
+    history: Annotated[
+        bool | None,
+        typer.Option("--history/--no-history", help="Also scan git history (default: on)."),
+    ] = None,
+    since: Annotated[
+        str | None,
+        typer.Option(help="Only scan history after this commit/ref (ref..HEAD) or date."),
+    ] = None,
+    max_commits: Annotated[
+        int | None, typer.Option(min=1, help="Scan at most N commits of history.")
+    ] = None,
     max_file_size: Annotated[
-        int, typer.Option(help="Skip files larger than this many bytes.")
-    ] = DEFAULT_MAX_BYTES,
+        int | None, typer.Option(min=1, help="Skip files larger than this many bytes.")
+    ] = None,
+    config: Annotated[
+        Path | None, typer.Option(help="Config file (default: PATH/.repoguard.toml).")
+    ] = None,
 ) -> None:
-    """Scan PATH for hardcoded secrets."""
+    """Scan PATH for hardcoded secrets in the working tree and git history."""
     try:
-        findings = scan_working_tree(path, max_file_size)
-    except Exception as exc:  # noqa: BLE001 - any failure is a tool error (exit 2)
+        cfg = load_config(path, config)
+        # precedence: command-line flag > config file > built-in default
+        options = ScanOptions(
+            history=cfg.history if history is None else history,
+            since=since,
+            max_commits=max_commits or cfg.max_commits,
+            max_file_size=max_file_size or cfg.max_file_size,
+        )
+        result = scan_secrets(path, cfg, options)
+    except (ConfigError, GitError, OSError) as exc:
         err_console.print(f"[red]error:[/red] {exc}")
         raise typer.Exit(2) from exc
+    findings = result.findings
     table = Table(title=f"RepoGuard: {len(findings)} finding(s)")
-    for col in ("Severity", "Rule", "Location", "Match"):
+    for col in ("Severity", "Rule", "Location", "Commit", "Match"):
         table.add_column(col)
     for f in sorted(findings, key=lambda f: (-f.severity.rank, f.file, f.line)):
-        table.add_row(f.severity.value, f.rule_id, f"{f.file}:{f.line}:{f.column}", f.redacted)
+        table.add_row(
+            f.severity.value,
+            f.rule_id,
+            f"{f.file}:{f.line}:{f.column}",
+            (f.commit or "")[:10],
+            f.redacted,
+        )
     console.print(table)
+    hs = result.history_stats
+    summary = f"{result.files_scanned} file(s) scanned"
+    if hs is not None:
+        summary += f", {hs.commits} commit(s) of history"
+    if result.suppressed:
+        summary += f", {result.suppressed} match(es) allowlisted"
+    err_console.print(summary)
+    for note in result.notes:
+        err_console.print(f"[yellow]note:[/yellow] {note}")
     raise typer.Exit(1 if findings else 0)

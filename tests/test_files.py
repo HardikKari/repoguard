@@ -5,7 +5,9 @@ import subprocess
 from fixtures.cases import AWS_DOC_KEY_ID
 from typer.testing import CliRunner
 
-from repoguard.cli import app, scan_working_tree
+from repoguard.cli import app
+from repoguard.config import Config
+from repoguard.scanner import ScanOptions, scan_secrets
 from repoguard.secrets.files import SkipStats, is_git_repo, iter_text_files, list_files
 
 
@@ -51,7 +53,8 @@ def test_single_file_target(tmp_path):
 
 def test_scan_working_tree_finds_secret(tmp_path):
     make_tree(tmp_path)
-    findings = scan_working_tree(tmp_path, max_bytes=1000)
+    opts = ScanOptions(history=False, max_file_size=1000)
+    findings = scan_secrets(tmp_path, Config(), opts).findings
     assert [(f.file, f.rule_id) for f in findings] == [("src/app.py", "aws-access-key-id")]
 
 
